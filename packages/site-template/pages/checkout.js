@@ -605,7 +605,7 @@ function CheckoutContent({ data, siteName, router, customer, loyaltyConfig, look
       }
 
       try {
-        const response = await fetch(`${CMS_API_URL}/clients/${clientId}/orders/check-first-time/${clientId}?phone=${encodeURIComponent(customerInfo.phone)}`)
+        const response = await fetch(`${CMS_API_URL}/clients/check-first-time/${clientId}?phone=${encodeURIComponent(customerInfo.phone)}`)
         if (response.ok) {
           const { isFirstTime } = await response.json()
           setIsFirstTimeCustomer(isFirstTime)

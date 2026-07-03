@@ -32,6 +32,13 @@ io.on('connection', (socket) => {
   socket.on('leave-client', (clientId) => {
     socket.leave(`client-${clientId}`)
   })
+  // Customer joins a room scoped to their specific order (for live status updates)
+  socket.on('join-order', (orderId) => {
+    socket.join(`order:${orderId}`)
+  })
+  socket.on('leave-order', (orderId) => {
+    socket.leave(`order:${orderId}`)
+  })
 })
 
 // Export io so routes can broadcast events
@@ -117,6 +124,22 @@ const { processOrderPushQueue } = require('./jobs/orderPushWorker')
 setInterval(async () => {
   await processOrderPushQueue()
 }, 5000)
+
+// NIGHTLY MENU SYNC WORKER
+// Checks every minute; fires once at midnight for all auto-sync-enabled POS clients
+const { runNightlyMenuSync } = require('./jobs/menuSyncWorker')
+setInterval(async () => {
+  await runNightlyMenuSync()
+}, 60000)
+
+// POS ORDER STATUS WORKER
+// Polls POS every 30s for live order status → updates DineDesk + notifies customer
+// Also handles cancellations from POS + auto-refunds via Stripe
+const { pollPOSOrderStatuses, setSocketIO } = require('./jobs/posOrderStatusWorker')
+setSocketIO(io)
+setInterval(async () => {
+  await pollPOSOrderStatuses()
+}, 30000)
 
 // CORE ROUTES - LOGIN & USERS WORK
 app.use('/api/auth', require('./routes/auth'))

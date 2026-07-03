@@ -230,7 +230,7 @@ router.post('/', async (req, res) => {
         orderType,
         pickupTime: pickupTime ? new Date(pickupTime) : null,
         paymentMethod,
-        paymentStatus: paymentMethod === 'cash' ? 'pending' : 'pending',
+        paymentStatus: 'pending',
         note,
         deliveryFee,
         paymentGatewayId: paymentGateway?.id,
@@ -380,9 +380,8 @@ router.patch('/:orderId/status', authenticateToken, async (req, res) => {
     })
 
     // Broadcast status change so all open CMS tabs update instantly
-    const clientId = getClientId(req)
     const io = getIO()
-    if (io) io.to(`client-${clientId}`).emit('order:updated', order)
+    if (io) io.to(`client-${order.clientId}`).emit('order:updated', order)
 
     res.json(order)
   } catch (err) {

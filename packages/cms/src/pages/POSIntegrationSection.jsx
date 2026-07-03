@@ -2,11 +2,12 @@ import { useState, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   getPOSConfig, setPOSType, saveCredentials, testConnection,
-  connectPOS, syncMenu, getSyncLogs, disconnectPOS
+  connectPOS, syncMenu, getSyncLogs, disconnectPOS, updatePOSSettings
 } from '../api/pos'
 import {
   Zap, CheckCircle, XCircle, AlertTriangle, RefreshCw, Link2, Unlink,
-  ChevronDown, ChevronUp, Upload, ExternalLink, Copy, Clock, BarChart2
+  ChevronDown, ChevronUp, Upload, ExternalLink, Copy, Clock, BarChart2,
+  Webhook, Moon, UtensilsCrossed
 } from 'lucide-react'
 import { C } from '../theme'
 
@@ -574,6 +575,17 @@ function ConnectedPanel({ posConfig, clientId }) {
   const qc = useQueryClient()
   const [syncing, setSyncing] = useState(false)
   const [syncResult, setSyncResult] = useState(null)
+  const [copied, setCopied] = useState(false)
+  const [savingSettings, setSavingSettings] = useState(false)
+  const [autoSync, setAutoSync] = useState(posConfig?.autoSyncEnabled ?? true)
+  const [sqForRestaurants, setSqForRestaurants] = useState(
+    !!(posConfig?.settings?.squareForRestaurants)
+  )
+
+  useEffect(() => {
+    setAutoSync(posConfig?.autoSyncEnabled ?? true)
+    setSqForRestaurants(!!(posConfig?.settings?.squareForRestaurants))
+  }, [posConfig?.autoSyncEnabled, posConfig?.settings?.squareForRestaurants])
 
   const { data: logs = [] } = useQuery({
     queryKey: ['pos-sync-logs', clientId],
@@ -605,7 +617,47 @@ function ConnectedPanel({ posConfig, clientId }) {
     }
   }
 
+  const handleAutoSyncToggle = async (val) => {
+    setAutoSync(val)
+    setSavingSettings(true)
+    try {
+      await updatePOSSettings(clientId, { autoSyncEnabled: val })
+      qc.invalidateQueries(['pos', clientId])
+    } catch (e) {
+      setAutoSync(!val)
+      console.error(e)
+    } finally {
+      setSavingSettings(false)
+    }
+  }
+
+  const handleSqForRestaurantsToggle = async (val) => {
+    setSqForRestaurants(val)
+    try {
+      await updatePOSSettings(clientId, { settings: { ...(posConfig?.settings || {}), squareForRestaurants: val } })
+      qc.invalidateQueries(['pos', clientId])
+    } catch (e) {
+      setSqForRestaurants(!val)
+      console.error(e)
+    }
+  }
+
   const posName = posConfig.posType?.charAt(0).toUpperCase() + posConfig.posType?.slice(1)
+  const apiBase = window.CMS_API_URL || import.meta.env?.VITE_API_URL || ''
+  const webhookPath = posConfig.posType && ['square','clover','toast'].includes(posConfig.posType)
+    ? `${apiBase}/api/clients/${clientId}/pos/webhook/${posConfig.posType}`
+    : null
+
+  // T8: Detect repeated failures — warn if last 3 syncs all failed
+  const recentLogs = logs.slice(0, 3)
+  const allRecentFailed = recentLogs.length >= 3 && recentLogs.every(l => l.status === 'failed')
+
+  const handleCopyWebhook = () => {
+    if (!webhookPath) return
+    navigator.clipboard.writeText(webhookPath)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
 
   return (
     <div>
@@ -625,6 +677,132 @@ function ConnectedPanel({ posConfig, clientId }) {
         <Stat label="Last Order Push" value={posConfig.lastOrderPushAt ? timeAgo(posConfig.lastOrderPushAt) : 'None'}/>
         <Stat label="Status" value={posConfig.connected ? 'Healthy ✅' : 'Issue ❌'}/>
       </div>
+
+      {/* T8: Repeated-failure warning banner */}
+      {allRecentFailed && (
+        <div style={{
+          display:'flex', alignItems:'flex-start', gap:10, padding:'12px 16px', marginBottom:16,
+          background:'#fef2f2', border:'1px solid #fca5a5', borderRadius:8, fontSize:13
+        }}>
+          <AlertTriangle size={15} style={{ color:'#dc2626', flexShrink:0, marginTop:1 }}/>
+          <div>
+            <p style={{ margin:'0 0 2px', fontWeight:700, color:'#dc2626' }}>
+              Menu sync has failed {recentLogs.length} times in a row
+            </p>
+            <p style={{ margin:0, color:'#b91c1c' }}>
+              {recentLogs[0]?.errorMessage || 'Check your POS credentials and connection, then try syncing manually.'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Auto-sync settings */}
+      <div style={{
+        padding:'14px 16px', borderRadius:8, background:C.input,
+        border:`1px solid ${C.border}`, marginBottom:16
+      }}>
+        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between' }}>
+          <div style={{ display:'flex', alignItems:'center', gap:8 }}>
+            <Moon size={14} style={{ color:C.t2 }}/>
+            <div>
+              <p style={{ margin:0, fontSize:13, fontWeight:700, color:C.t0 }}>Nightly Auto-Sync</p>
+              <p style={{ margin:0, fontSize:12, color:C.t2 }}>Menu syncs automatically every night at 12:00am</p>
+            </div>
+          </div>
+          <label style={{ display:'flex', alignItems:'center', gap:6, cursor:'pointer' }}>
+            <input
+              type="checkbox"
+              checked={autoSync}
+              onChange={e => handleAutoSyncToggle(e.target.checked)}
+              disabled={savingSettings}
+              style={{ width:16, height:16, cursor:'pointer' }}
+            />
+            <span style={{ fontSize:12, color:C.t2 }}>{savingSettings ? 'Saving...' : (autoSync ? 'Enabled' : 'Disabled')}</span>
+          </label>
+        </div>
+      </div>
+
+      {/* Webhook URL for real-time sync */}
+      {webhookPath && (
+        <div style={{
+          padding:'14px 16px', borderRadius:8, background:C.input,
+          border:`1px solid ${C.border}`, marginBottom:16
+        }}>
+          <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:10 }}>
+            <Webhook size={14} style={{ color:C.t2 }}/>
+            <div>
+              <p style={{ margin:0, fontSize:13, fontWeight:700, color:C.t0 }}>Real-Time Webhook (Optional)</p>
+              <p style={{ margin:0, fontSize:12, color:C.t2 }}>
+                Register this URL in your {posName} developer portal to sync menu changes instantly
+              </p>
+            </div>
+          </div>
+          <div style={{ display:'flex', gap:8, alignItems:'center' }}>
+            <code style={{
+              flex:1, padding:'8px 10px', borderRadius:6, fontSize:11,
+              background:'#1e1e2e', color:'#a6e3a1', border:`1px solid ${C.border}`,
+              overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', display:'block'
+            }}>
+              {webhookPath}
+            </code>
+            <button onClick={handleCopyWebhook} style={{ ...btn('ghost'), padding:'7px 12px', flexShrink:0 }}>
+              {copied ? <CheckCircle size={13} style={{ color:'#16a34a' }}/> : <Copy size={13}/>}
+            </button>
+          </div>
+          {posConfig.posType === 'square' && (
+            <p style={{ margin:'8px 0 0', fontSize:11, color:C.t3 }}>
+              In Square Developer → Webhooks, subscribe to: <code>catalog.version.updated</code>, <code>inventory.count.updated</code>
+            </p>
+          )}
+          {posConfig.posType === 'clover' && (
+            <p style={{ margin:'8px 0 0', fontSize:11, color:C.t3 }}>
+              In Clover Developer Dashboard → Webhooks, subscribe to: <code>INVENTORY_ITEM</code>, <code>MODIFIER</code>, <code>CATEGORY</code>
+            </p>
+          )}
+          {posConfig.posType === 'toast' && (
+            <p style={{ margin:'8px 0 0', fontSize:11, color:C.t3 }}>
+              In Toast Developer → Webhooks, subscribe to: <code>MENU_PUBLISHED</code>, <code>MENU_ITEM_UPDATED</code>
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Square for Restaurants — dining_option dine-in routing */}
+      {posConfig.posType === 'square' && (
+        <div style={{
+          padding:'14px 16px', borderRadius:8, background:C.input,
+          border:`1px solid ${C.border}`, marginBottom:16
+        }}>
+          <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between' }}>
+            <div style={{ display:'flex', alignItems:'center', gap:8 }}>
+              <UtensilsCrossed size={14} style={{ color:C.t2 }}/>
+              <div>
+                <p style={{ margin:0, fontSize:13, fontWeight:700, color:C.t0 }}>Square for Restaurants Plan</p>
+                <p style={{ margin:0, fontSize:12, color:C.t2 }}>Enables native dine-in routing for table orders (requires Square for Restaurants subscription)</p>
+              </div>
+            </div>
+            <label style={{ display:'flex', alignItems:'center', gap:6, cursor:'pointer' }}>
+              <input
+                type="checkbox"
+                checked={sqForRestaurants}
+                onChange={e => handleSqForRestaurantsToggle(e.target.checked)}
+                style={{ width:16, height:16, cursor:'pointer' }}
+              />
+              <span style={{ fontSize:12, color:C.t2 }}>{sqForRestaurants ? 'Enabled' : 'Disabled'}</span>
+            </label>
+          </div>
+          {sqForRestaurants && (
+            <p style={{ margin:'8px 0 0', fontSize:11, color:'#16a34a' }}>
+              ✅ Dine-in orders will use Square&#39;s native dining_option routing. Table orders appear under &quot;Dine In&quot; in your kitchen display.
+            </p>
+          )}
+          {!sqForRestaurants && (
+            <p style={{ margin:'8px 0 0', fontSize:11, color:C.t3 }}>
+              Table orders still work — table number appears as the first line item (🍽️ TABLE 4 — QR ORDER) visible on all Square plans.
+            </p>
+          )}
+        </div>
+      )}
 
       <div style={{ display:'flex', gap:10, flexWrap:'wrap' }}>
         <button onClick={handleSync} disabled={syncing}

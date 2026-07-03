@@ -5,12 +5,12 @@ let transporter = null
 
 function getTransporter(config) {
   if (config.smtpHost && config.smtpUser && config.smtpPassword) {
-    // Force port 465 with SSL for cloud platforms like Railway
-    const port = config.smtpPort === '465' ? 465 : 465
+    const port = parseInt(config.smtpPort) || 465
+    const secure = port === 465 // SSL for 465, STARTTLS for 587
     const transporter = nodemailer.createTransport({
       host: config.smtpHost,
       port: port,
-      secure: true, // Use SSL
+      secure: secure,
       auth: {
         user: config.smtpUser,
         pass: config.smtpPassword

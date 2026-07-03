@@ -175,7 +175,46 @@ router.put('/:clientId/locations/:locationId/tables/:tableId', authenticateToken
   }
 })
 
-router.patch('/:clientId/locations/:locationId/tables/:tableId', router.stack[router.stack.length - 1].handle)
+router.patch('/:clientId/locations/:locationId/tables/:tableId', authenticateToken, async (req, res) => {
+  try {
+    const clientId = getClientId(req)
+    const { locationId, tableId } = req.params
+    const { tableNumber, capacity, position, isActive, bookingId } = req.body
+
+    const existingTable = await prisma.restaurantTable.findFirst({
+      where: { id: tableId, clientId, locationId }
+    })
+
+    if (!existingTable) {
+      return res.status(404).json({ error: 'Table not found' })
+    }
+
+    if (tableNumber && tableNumber !== existingTable.tableNumber) {
+      const conflictTable = await prisma.restaurantTable.findFirst({
+        where: { locationId, tableNumber: tableNumber.toString(), id: { not: tableId } }
+      })
+      if (conflictTable) {
+        return res.status(400).json({ error: 'Table number already exists for this location' })
+      }
+    }
+
+    const updateData = {}
+    if (tableNumber !== undefined) updateData.tableNumber = tableNumber.toString()
+    if (capacity !== undefined) updateData.capacity = capacity
+    if (position !== undefined) updateData.position = position
+    if (isActive !== undefined) updateData.isActive = isActive
+    if (bookingId !== undefined) updateData.bookingId = bookingId || null
+
+    const table = await prisma.restaurantTable.update({
+      where: { id: tableId },
+      data: updateData
+    })
+
+    res.json(table)
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
 
 // DELETE - Delete table
 router.delete('/:clientId/locations/:locationId/tables/:tableId', authenticateToken, async (req, res) => {

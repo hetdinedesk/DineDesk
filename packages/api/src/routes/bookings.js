@@ -239,7 +239,7 @@ router.get('/available-tables', async (req, res) => {
           clientId,
           locationId,
           bookingDate: new Date(date),
-          bookingTime,
+          bookingTime: time,
           status: { in: ['pending', 'confirmed'] }
         },
         select: { tableId: true }
@@ -325,7 +325,7 @@ router.get('/availability', async (req, res) => {
 })
 
 // Get all bookings for a client
-router.get('/:clientId/bookings', async (req, res) => {
+router.get('/:clientId/bookings', authenticateToken, async (req, res) => {
   try {
     const { clientId } = req.params
     const bookings = await prisma.booking.findMany({

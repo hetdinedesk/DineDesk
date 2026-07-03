@@ -317,6 +317,11 @@ router.post('/redeem', async (req, res) => {
       return res.status(400).json({ error: 'Reward is not active' })
     }
 
+    // Ensure the reward belongs to the same client as the customer
+    if (reward.clientId !== customer.clientId) {
+      return res.status(403).json({ error: 'Reward does not belong to this customer\'s account' })
+    }
+
     if (customer.points < reward.pointsRequired) {
       return res.status(400).json({ 
         error: 'Insufficient points',

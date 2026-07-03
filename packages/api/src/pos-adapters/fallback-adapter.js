@@ -1,9 +1,11 @@
 // Fallback Adapter for email/print-based order delivery
 // Used when no POS integration is available or for legacy systems
 
-class FallbackAdapter {
+const BasePOSAdapter = require('./base-adapter')
+
+class FallbackAdapter extends BasePOSAdapter {
   constructor(config) {
-    this.config = config
+    super(config)
     this.fallbackEmail = config.fallbackEmail
     this.fallbackMethod = config.fallbackMethod || 'email'
   }
@@ -172,6 +174,14 @@ PAID: ${order.paymentStatus}
       message: checks.some(c => c.available) ? 'Fallback methods available' : 'No fallback methods configured'
     }
   }
+
+  // ── BasePOSAdapter interface stubs ─────────────────────────────────────────
+  async connect() { return { success: true, message: 'No POS configured' } }
+  async testConnection() { return true }
+  async pushOrder() { throw new Error('No POS system configured — order visible in DineDesk dashboard only') }
+  async getOrderStatus() { return { posStatus: null, dinedeskStatus: null } }
+  async cancelOrder() { return { success: true } }
+  async syncMenu() { return { items: [] } }
 }
 
 module.exports = FallbackAdapter

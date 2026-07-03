@@ -153,9 +153,29 @@ class SquareAdapter extends BasePOSAdapter {
     }
 
     const currency = order.currency || 'AUD'
+    const isDineIn = order.orderType === 'dine_in'
+    const isDelivery = order.orderType === 'delivery'
 
-    // Build line items — include addons as separate line items
+    // Option A: Square for Restaurants flag — stored in POSConfig.settings
+    // When true, adds dining_option to the order (Square for Restaurants plan only)
+    const squareForRestaurants = !!(order._posSettings?.squareForRestaurants)
+
+    // Build line items
     const lineItems = []
+
+    // Option B: Prepend a $0.00 sentinel line item for dine-in orders so the
+    // table number is the FIRST thing staff see — works on ALL Square plans.
+    // Kitchen display, order manager, and receipts all show line items prominently.
+    if (isDineIn) {
+      const tableLabel = order.tableNumber ? `TABLE ${order.tableNumber}` : 'DINE-IN'
+      lineItems.push({
+        name: `🍽️ ${tableLabel} — QR ORDER`,
+        quantity: '1',
+        base_price_money: { amount: 0, currency },
+        note: order.customerName ? `Customer: ${order.customerName}` : undefined
+      })
+    }
+
     for (const item of (order.items || [])) {
       const qty = item.quantity || 1
       // Build note from selected addons/options for context
@@ -166,7 +186,7 @@ class SquareAdapter extends BasePOSAdapter {
       }
       const itemNote = [item.notes, ...addonNotes].filter(Boolean).join(', ')
 
-      lineItems.push({
+      const lineItem = {
         name: item.name,
         quantity: String(qty),
         base_price_money: {
@@ -174,22 +194,30 @@ class SquareAdapter extends BasePOSAdapter {
           currency
         },
         note: itemNote || undefined
-      })
+      }
+
+      // Link to Square catalog item variation if we have its posItemId.
+      // This enables proper inventory deduction, modifier linking, and reporting.
+      if (item.posItemId) {
+        lineItem.catalog_object_id = item.posItemId
+        lineItem.base_price_money = undefined // let Square use the catalog price
+      }
+
+      lineItems.push(lineItem)
     }
 
-    // Build fulfillment note
+    // Build fulfillment note — always include table + order source
     const fulfillmentNotes = []
     if (order.orderNumber) fulfillmentNotes.push(`DineDesk #${order.orderNumber}`)
-    if (order.tableNumber) fulfillmentNotes.push(`Table ${order.tableNumber}`)
+    if (isDineIn && order.tableNumber) fulfillmentNotes.push(`Table ${order.tableNumber}`)
+    if (!isDineIn && order.tableNumber) fulfillmentNotes.push(`Table ${order.tableNumber}`)
     if (order.notes) fulfillmentNotes.push(order.notes)
     const fulfillmentNote = fulfillmentNotes.join(' · ')
 
     // Determine fulfillment type
-    const isDineIn = order.orderType === 'dine_in'
-    const isDelivery = order.orderType === 'delivery'
     const fulfillmentType = isDelivery ? 'DELIVERY' : 'PICKUP'
 
-    // Build fulfillment with pickup_details (Square uses pickup_details for both pickup and dine-in)
+    // Build fulfillment
     const fulfillment = {
       type: fulfillmentType,
       state: 'PROPOSED'
@@ -202,13 +230,12 @@ class SquareAdapter extends BasePOSAdapter {
           phone_number: order.customerPhone || undefined,
           email_address: order.customerEmail || undefined
         },
-        note: fulfillmentNote || undefined,
+        note: isDineIn
+          ? `DINE-IN · ${order.tableNumber ? `Table ${order.tableNumber}` : 'No table'}${order.notes ? ` · ${order.notes}` : ''}`
+          : (fulfillmentNote || undefined),
         schedule_type: order.pickupTime ? 'SCHEDULED' : 'ASAP',
         pickup_at: order.pickupTime ? new Date(order.pickupTime).toISOString() : undefined,
         is_curbside_pickup: false
-      }
-      if (isDineIn) {
-        fulfillment.pickup_details.note = `DINE-IN${order.tableNumber ? ` · Table ${order.tableNumber}` : ''}${order.notes ? ` · ${order.notes}` : ''}`
       }
     } else {
       fulfillment.delivery_details = {
@@ -223,26 +250,79 @@ class SquareAdapter extends BasePOSAdapter {
       }
     }
 
-    const payload = {
-      idempotency_key: `dinedesk-${order.id}-${Date.now()}`,
-      order: {
-        location_id: this.locationId,
-        reference_id: `DD-${order.orderNumber || order.id}`,
-        line_items: lineItems,
-        fulfillments: [fulfillment],
-        metadata: {
-          dinedesk_order_id: order.id,
-          dinedesk_order_number: String(order.orderNumber || ''),
-          order_type: order.orderType || 'pickup'
-        }
+    // Order-level note — shown at the top of the order in Square dashboard
+    const orderNote = isDineIn
+      ? `[DINE-IN · TABLE ${order.tableNumber || '?'}] DineDesk QR Order #${order.orderNumber}${order.notes ? ` — ${order.notes}` : ''}`
+      : `DineDesk Order #${order.orderNumber}${order.notes ? ` — ${order.notes}` : ''}`
+
+    const orderPayload = {
+      location_id: this.locationId,
+      reference_id: `DD-${order.orderNumber || order.id}`,
+      line_items: lineItems,
+      fulfillments: [fulfillment],
+      note: orderNote,
+      metadata: {
+        dinedesk_order_id: order.id,
+        dinedesk_order_number: String(order.orderNumber || ''),
+        order_type: order.orderType || 'pickup',
+        ...(order.tableNumber ? { table_number: String(order.tableNumber) } : {}),
+        source: 'dinedesk_qr'
       }
     }
 
-    const result = await this._fetch(`${this.base}/v2/orders`, {
-      method: 'POST',
-      headers: this._authHeaders(),
-      body: JSON.stringify(payload)
-    })
+    // Option A: Square for Restaurants — add dining_option for proper dine-in routing
+    // Only sent when client has Square for Restaurants plan (set in POS settings)
+    if (isDineIn && squareForRestaurants) {
+      orderPayload.dining_option = {
+        name: 'Dine In'
+      }
+    }
+
+    const payload = {
+      idempotency_key: `dinedesk-${order.id}-${Date.now()}`,
+      order: orderPayload
+    }
+
+    let result
+    try {
+      result = await this._fetch(`${this.base}/v2/orders`, {
+        method: 'POST',
+        headers: this._authHeaders(),
+        body: JSON.stringify(payload)
+      })
+    } catch (err) {
+      // T7: Stale posItemId — Square returns 404 or CATALOG_OBJECT_NOT_FOUND when a
+      // catalog item was deleted in Square after the customer added it to their cart.
+      // Strip all catalog_object_id fields and retry as freeform line items so the
+      // order still reaches the kitchen rather than silently failing.
+      const isStaleId = err.status === 404 ||
+        (err.message && err.message.includes('CATALOG_OBJECT_NOT_FOUND')) ||
+        (err.message && err.message.includes('catalog_object_id'))
+
+      if (isStaleId && payload.order.line_items.some(li => li.catalog_object_id)) {
+        console.warn(`[Square] Stale catalog_object_id on order ${order.id} — retrying without catalog linking`)
+        payload.order.line_items = payload.order.line_items.map(li => {
+          const { catalog_object_id, ...rest } = li
+          // Restore base_price_money from the order item if it was cleared
+          if (!rest.base_price_money) {
+            const origItem = (order.items || []).find(i => i.name === rest.name)
+            rest.base_price_money = {
+              amount: Math.round(((origItem?.price) || 0) * 100),
+              currency: order.currency || 'AUD'
+            }
+          }
+          return rest
+        })
+        payload.idempotency_key = `dinedesk-${order.id}-retry-${Date.now()}`
+        result = await this._fetch(`${this.base}/v2/orders`, {
+          method: 'POST',
+          headers: this._authHeaders(),
+          body: JSON.stringify(payload)
+        })
+      } else {
+        throw err
+      }
+    }
 
     return {
       success: true,

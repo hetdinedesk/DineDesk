@@ -88,6 +88,23 @@ async function processSingleJob(job) {
 
     const adapter = getAdapter(adapterConfig)
 
+    // Enrich order items with posItemId from MenuItem table for catalog linking
+    const rawItems = Array.isArray(order.items) ? order.items : []
+    const itemNames = [...new Set(rawItems.map(i => i.name).filter(Boolean))]
+    const menuItems = itemNames.length > 0
+      ? await prisma.menuItem.findMany({
+          where: { clientId: order.clientId, name: { in: itemNames }, posItemId: { not: null } },
+          select: { name: true, posItemId: true }
+        })
+      : []
+    const posIdByName = {}
+    for (const mi of menuItems) posIdByName[mi.name] = mi.posItemId
+
+    const enrichedItems = rawItems.map(item => ({
+      ...item,
+      posItemId: item.posItemId || posIdByName[item.name] || null
+    }))
+
     // Build order payload
     const orderPayload = {
       id: order.id,
@@ -95,7 +112,7 @@ async function processSingleJob(job) {
       customerName: order.customerName,
       customerEmail: order.customerEmail,
       customerPhone: order.customerPhone,
-      items: order.items,
+      items: enrichedItems,
       subtotal: order.subtotal,
       tax: order.taxAmount,
       total: order.total,
@@ -106,7 +123,8 @@ async function processSingleJob(job) {
       notes: order.note,
       currency: order.currency || 'AUD',
       pickupTime: order.pickupTime || null,
-      tableNumber: order.tableNumber || null
+      tableNumber: order.tableNumber || null,
+      _posSettings: pos.settings || {}
     }
 
     const result = await adapter.pushOrder(orderPayload)

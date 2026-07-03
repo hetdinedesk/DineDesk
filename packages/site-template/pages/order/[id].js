@@ -1,6 +1,7 @@
 import Head from 'next/head'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/router'
+import { io as socketIO } from 'socket.io-client'
 import { getSiteData, CMS_API_URL } from '../../lib/api'
 import { buildThemeCSS } from '../../lib/theme'
 import { CMSProvider } from '../../contexts/CMSContext'
@@ -286,22 +287,15 @@ export default function OrderStatusPage({ data, orderId, template }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [showReceiptModal, setShowReceiptModal] = useState(false)
+  const socketRef = useRef(null)
+
+  const clientId = data?.client?.id
 
   const fetchOrder = async () => {
     try {
-      const envSiteId = process.env.NEXT_PUBLIC_SITE_ID || process.env.SITE_ID || ''
-      const isProd = !!envSiteId
-      const siteId = isProd ? envSiteId : (router.query.site || '')
-      const clientId = data?.client?.id
-
-      if (!clientId) {
-        throw new Error('Client ID not found')
-      }
-
+      if (!clientId) throw new Error('Client ID not found')
       const response = await fetch(`${CMS_API_URL}/clients/${clientId}/orders/${orderId}`)
-      if (!response.ok) {
-        throw new Error('Order not found')
-      }
+      if (!response.ok) throw new Error('Order not found')
       const orderData = await response.json()
       setOrder(orderData)
     } catch (err) {
@@ -312,9 +306,43 @@ export default function OrderStatusPage({ data, orderId, template }) {
   }
 
   useEffect(() => {
+    if (!orderId) return
+
+    // Initial HTTP fetch
     fetchOrder()
-    const interval = setInterval(fetchOrder, 15000) // Poll every 15 seconds
-    return () => clearInterval(interval)
+
+    // Connect to socket for real-time POS status updates
+    const apiBase = CMS_API_URL.replace('/api', '')
+    const socket = socketIO(apiBase, { transports: ['websocket', 'polling'], reconnectionAttempts: 5 })
+    socketRef.current = socket
+
+    socket.on('connect', () => {
+      socket.emit('join-order', orderId)
+    })
+
+    // POS pushed a status update (from posOrderStatusWorker)
+    socket.on('order:status', (payload) => {
+      if (payload.orderId !== orderId) return
+      setOrder(prev => {
+        if (!prev) return prev
+        return {
+          ...prev,
+          status: payload.status,
+          // Show refund notice if cancelled with refund
+          _refunded: payload.refunded || false,
+          _refundFailed: payload.refundFailed || false
+        }
+      })
+    })
+
+    // Fallback HTTP poll at 60s (for environments where websockets are blocked)
+    const fallbackInterval = setInterval(fetchOrder, 60000)
+
+    return () => {
+      clearInterval(fallbackInterval)
+      socket.emit('leave-order', orderId)
+      socket.disconnect()
+    }
   }, [orderId])
 
   const siteName = data?.settings?.displayName || data?.settings?.restaurantName || data?.client?.name || ''
@@ -479,6 +507,23 @@ export default function OrderStatusPage({ data, orderId, template }) {
             </div>
           )}
         </div>
+
+        {/* POS Cancellation + Refund Notice */}
+        {order.status === 'cancelled' && (
+          <div className="bg-red-50 border border-red-200 rounded-2xl p-6 mb-8 text-center">
+            <XCircle width={32} height={32} strokeWidth={2} className="text-red-500 mx-auto mb-3" />
+            <p className="font-body font-bold text-red-700 text-sm mb-1">Your order has been cancelled</p>
+            {order._refunded && (
+              <p className="font-body text-red-600 text-xs">A full refund has been issued to your original payment method. Please allow 3–5 business days.</p>
+            )}
+            {order._refundFailed && (
+              <p className="font-body text-red-600 text-xs">We were unable to process your refund automatically. Please contact the restaurant directly.</p>
+            )}
+            {!order._refunded && !order._refundFailed && order.paymentMethod === 'cash' && (
+              <p className="font-body text-red-600 text-xs">No payment was taken. Please contact the restaurant if you have any questions.</p>
+            )}
+          </div>
+        )}
 
         {/* Scheduled Order Banner */}
         {isScheduledOrder && scheduledTime && (

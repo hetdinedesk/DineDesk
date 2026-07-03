@@ -31,3 +31,6 @@ export const disconnectPOS = (clientId) =>
 
 export const squareOAuthCallback = (clientId, code) =>
   api.post(`${base(clientId)}/oauth/square/callback`, { code }).then(r => r.data)
+
+export const updatePOSSettings = (clientId, settings) =>
+  api.patch(`${base(clientId)}/settings`, settings).then(r => r.data)
