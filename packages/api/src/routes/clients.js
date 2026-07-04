@@ -802,11 +802,8 @@ const exportData = {
     totalReviews: googlePlaceData?.totalReviews || cfg?.reviews?.totalReviews || 25,
     showFloatingWidget: cfg?.reviews?.enableFloating !== false,
     showReviewCta: cfg?.reviews?.showReviewCta !== false,
-    // Merge manual CMS reviews with Google API reviews
-    reviews: [
-      ...(cfg?.reviews?.reviews || []),
-      ...((finalReviews && finalReviews.length > 0) ? finalReviews : [])
-    ],
+    // Manual CMS reviews only (Google reviews are in googleReviews array to avoid duplicates)
+    reviews: cfg?.reviews?.reviews || [],
     // Display settings
     enableHeader: cfg?.reviews?.enableHeader !== false,
     enableFooter: cfg?.reviews?.enableFooter !== false,
