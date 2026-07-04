@@ -228,15 +228,13 @@ export const ReviewsSection = ({ title, subtitle, content = {} }) => {
           </motion.div>
         )}
 
-        {/* Reviews Grid - Desktop: Grid, Mobile: Horizontal Scroll */}
-        <div 
+        {/* Reviews Carousel - Auto-scrolling horizontal scroll on all screen sizes */}
+        <div
           ref={scrollContainerRef}
           onTouchStart={handleUserInteraction}
           onMouseDown={handleUserInteraction}
-          className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-8 md:grid overflow-x-auto md:overflow-visible pb-4 md:pb-0 snap-x snap-mandatory md:snap-none scrollbar-hide"
-          style={{ 
-            gridAutoFlow: 'column',
-            gridAutoColumns: 'minmax(280px, 1fr)',
+          className="flex gap-8 overflow-x-auto pb-4 snap-x snap-mandatory scrollbar-hide"
+          style={{
             scrollbarWidth: 'none',
             msOverflowStyle: 'none'
           }}
@@ -248,7 +246,7 @@ export const ReviewsSection = ({ title, subtitle, content = {} }) => {
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
               transition={{ delay: index * 0.05 }}
-              className="group relative p-8 rounded-[32px] hover:bg-opacity-10 transition-all duration-700 snap-start shrink-0"
+              className="group relative p-8 rounded-[32px] hover:bg-opacity-10 transition-all duration-700 snap-start shrink-0 w-[280px] md:w-[320px]"
               style={{ backgroundColor: cardBg, border: `1px solid ${cardBorder}` }}
             >
               <Quote className="absolute top-6 right-6 w-12 h-12" style={{ color: 'var(--color-primary)', opacity: 0.2 }} />
