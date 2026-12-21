@@ -371,6 +371,9 @@ async function loadAdapterConfig(clientId) {
     refreshToken: decrypt(pos.oauthRefreshToken),
     tokenExpiresAt: pos.oauthTokenExpiresAt,
     locationId: pos.locationId,
+    // Include Square OAuth credentials for token refresh
+    clientId: process.env.SQUARE_APP_ID,
+    clientSecret: process.env.SQUARE_APP_SECRET,
     ...creds
   }
 }

@@ -395,6 +395,39 @@ class SquareAdapter extends BasePOSAdapter {
       expiresAt: data.expires_at
     }
   }
+
+  async refreshToken() {
+    if (!this.config.refreshToken) {
+      throw new Error('No refresh token available')
+    }
+    const base = this.sandbox ? SQUARE_SANDBOX : SQUARE_BASE
+    const data = await this._fetch(`${base}/oauth2/token`, {
+      method: 'POST',
+      headers: this._headers(),
+      body: JSON.stringify({
+        client_id: this.config.clientId,
+        client_secret: this.config.clientSecret,
+        grant_type: 'refresh_token',
+        refresh_token: this.config.refreshToken
+      })
+    })
+    return {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token,
+      expiresAt: data.expires_at
+    }
+  }
+
+  isTokenValid() {
+    // Check if token is expired (with 5 min buffer)
+    if (this.config.tokenExpiresAt) {
+      const expiry = new Date(this.config.tokenExpiresAt)
+      const now = new Date()
+      const buffer = 5 * 60 * 1000 // 5 minutes
+      return now.getTime() < (expiry.getTime() - buffer)
+    }
+    return !!this.accessToken
+  }
 }
 
 module.exports = SquareAdapter
